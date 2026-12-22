@@ -106,14 +106,19 @@ function sessionFiles(folder) {
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// Paths below the projects folder, however a log spells them: in full, or from ~.
+function pathsUnder(root) {
+  const spellings = [escape(root)];
+  const home = os.homedir();
+  if (root.startsWith(home + path.sep)) spellings.push(escape(`~${root.slice(home.length)}`));
+  return new RegExp(`(?:${spellings.join('|')})((?:/[A-Za-z0-9._-]+)+)`, 'g');
+}
+
 // A session started above your projects (in ~/code, an organising folder like tooling/, or your home folder)
 // belongs to the project it worked on: the one whose files it mentions most. If that's a project that's gone,
 // it belongs to none. Folders that only hold projects don't count, and a project that has moved is known by its name.
 export function guessProject(text, projects, root = projectsDir()) {
-  const spellings = [escape(root)];
-  const home = os.homedir();
-  if (root.startsWith(home + path.sep)) spellings.push(escape(`~${root.slice(home.length)}`));
-  const re = new RegExp(`(?:${spellings.join('|')})((?:/[A-Za-z0-9._-]+)+)`, 'g');
+  const re = pathsUnder(root);
   const mentions = new Map();
   for (const m of text.matchAll(re)) mentions.set(m[1], (mentions.get(m[1]) || 0) + 1);
 
@@ -216,20 +221,26 @@ function aboutProject(root, rel) {
   return { about, tool: /^tooling[\\/]/.test(rel) || Boolean(pkg.bin) };
 }
 
-// Which tools Claude reached for in each session, counted from its log. Logs that haven't changed come from the cache.
-export function toolUse(file, cache = {}) {
+// What Claude did in a session, read from its log: which tools it reached for, and which folders below the
+// projects folder it touched (one and two folders deep, so tooling/launcher counts as tooling and as tooling/launcher).
+// Logs that haven't changed since come from the cache.
+export function sessionNotes(file, cache = {}, root = projectsDir()) {
   let st;
-  try { st = fs.statSync(file); } catch { return {}; }
+  try { st = fs.statSync(file); } catch { return { counts: {}, mentions: {} }; }
   const hit = cache[file];
-  if (hit && hit.mtime === st.mtimeMs) return hit.counts;
-  const counts = {};
+  if (hit && hit.mtime === st.mtimeMs && hit.root === root) return hit;
+  const counts = {}, mentions = {};
   try {
     const text = fs.readFileSync(file, 'utf8');
     for (const m of text.matchAll(/"type":"tool_use","id":"[^"]*","name":"([^"]+)"/g)) counts[m[1]] = (counts[m[1]] || 0) + 1;
+    for (const m of text.matchAll(pathsUnder(root))) {
+      const parts = m[1].slice(1).replace(/\.+$/, '').split('/'); // no full stop from a sentence
+      for (const key of new Set([parts[0], parts.slice(0, 2).join('/')])) if (key) mentions[key] = (mentions[key] || 0) + 1;
+    }
   } catch {}
-  cache[file] = { mtime: st.mtimeMs, counts };
-  return counts;
+  return (cache[file] = { mtime: st.mtimeMs, root, counts, mentions });
 }
+export const toolUse = (file, cache) => sessionNotes(file, cache).counts;
 
 // Which session is going on right now, if any, and how many have happened today.
 export function liveSessions({ root = projectsDir(), sessions = sessionsDir(), now = Date.now() } = {}) {

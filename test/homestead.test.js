@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { encode, guessProject, resolveFolder, scan } from '../src/projects.js';
 import { STAGES, T, buildWorld, describe, phaseOf, route, seasonOf, stageOf, walkable } from '../src/world.js';
 import { groupProjects, loadPaths } from '../src/paths.js';
-import { TRAITS, activity, settle, step, you } from '../src/settlers.js';
+import { TRAITS, VISIT, activity, neighbours, settle, step, visiting, you } from '../src/settlers.js';
 import { changes, history, loadState, morningReport, saveState, snapshot } from '../src/chronicle.js';
 import { Screen, drawMap, toLines } from '../src/render.js';
 
@@ -214,6 +214,39 @@ test('settlers keep hours, and settlers of a quiet project are away', () => {
   const inside = (s, b) => b.interior.some(([x, y]) => x === s.x && y === s.y) || s.path.length;
   assert.ok(inside(app, app.b));
   assert.ok(inside(me, app.b), 'you go to whatever you are working on');
+});
+
+test('settlers visit the projects their work reached into, and never a quiet one', () => {
+  const root = tmp();
+  const file = path.join(root, 'app.jsonl');
+  fs.writeFileSync(file, [
+    ...Array(12).fill(`{"text":"read ${root}/notes/todo.md"}`),
+    `{"text":"and ${root}/old/thing.js, ${root}/sites/blog/index.html."}`,
+  ].join('\n'));
+  const logs = [{ file, first: NOW, last: NOW }];
+  const world = buildWorld(groupProjects([
+    proj('app', { sessions: 3, logs }), proj('notes'), proj('old', { last: NOW - 60 * 864e5 }),
+    proj('blog', { path: 'sites/blog' }), proj('lone', { path: 'far/lone' }),
+  ]));
+  const cache = {};
+  const [s] = settle(world, cache, root);
+  assert.deepEqual(neighbours(s.b, world, cache, root).map((f) => [f.b.name, f.n]), [['notes', 12], ['blog', 1], ['old', 1]],
+    'where its sessions went, most first, then the rest of its district');
+  const seen = new Map();
+  for (let slot = 0; slot < 600; slot++) {
+    const b = visiting(s, { hour: 11, now: slot * VISIT + 1 });
+    if (b) seen.set(b.name, (seen.get(b.name) || 0) + 1);
+  }
+  assert.ok(seen.get('notes') > seen.get('blog'), 'mostly where the work led');
+  assert.ok(!seen.has('old'), 'a quiet project gets no visitors');
+  assert.ok(!seen.has('lone'), 'and nobody turns up unconnected');
+  const slot = [...Array(600).keys()].find((k) => visiting(s, { hour: 11, now: k * VISIT + 1 }));
+  const at = { hour: 11, now: slot * VISIT + 1 };
+  assert.equal(activity(s, at), 'visit');
+  assert.equal(visiting(s, { ...at, hour: 20 }), null, 'only in working hours');
+  assert.equal(visiting(s, { ...at, current: 'app' }), null, 'not while you are working with them');
+  for (let tick = 0; tick < 600; tick++) step(world, [s], at, tick);
+  assert.ok(s.visiting.interior.some(([x, y]) => x === s.x && y === s.y) || s.path.length, 'and they walk over');
 });
 
 test('the chronicle notices growth, releases, newcomers, and quiet', () => {

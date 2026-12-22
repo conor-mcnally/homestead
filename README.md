@@ -42,7 +42,7 @@ In the town: arrow keys or drag to look around, click anything to see what it is
 
 Commits, Claude Code sessions, merged pull requests and age build a project up: a staked plot, a tent, a hut, a cottage, a workshop, a hall, and finally a keep. A release flies a banner by the door, and reaching 1.0 puts up a statue in the square. Merged pull requests plant a garden. Tools (anything in `tooling/`, or that installs a command) hang a sign outside.
 
-A settler moves in for every three sessions, up to four. What they're like comes from what Claude did there most: Builders edit, Scholars read, Tinkerers run commands, Scouts look things up, Planners keep the lists. They work by day, meet in the square in the evening and sleep at night, unless you're working on their project right now, in which case they're up with you. That `@` is you, at whatever you're working on.
+A settler moves in for every three sessions, up to four. What they're like comes from what Claude did there most: Builders edit, Scholars read, Tinkerers run commands, Scouts look things up, Planners keep the lists. They work by day, meet in the square in the evening and sleep at night, unless you're working on their project right now, in which case they're up with you. Now and then they walk over to visit a neighbour: mostly the projects their own project's sessions reached into, otherwise someone in the same district. That `@` is you, at whatever you're working on.
 
 A project left alone for three weeks goes quiet: its door shuts and its settlers go away until you're back. Nothing is ever lost.
 

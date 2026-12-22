@@ -1,7 +1,7 @@
 // The people of the town. Each project's Claude sessions bring settlers to it: one for every three sessions, up to four.
 // What they're like comes from what Claude actually did there, and where they are comes from the clock.
 import { hash, rand, route, settlerCount, walkable } from './world.js';
-import { toolUse } from './projects.js';
+import { projectsDir, sessionNotes, toolUse } from './projects.js';
 
 const NAMES = [
   'Wren', 'Bram', 'Juniper', 'Odo', 'Fennel', 'Tamsin', 'Quill', 'Marlo', 'Hazel', 'Ivo', 'Pip', 'Rowan', 'Sable', 'Tibb',
@@ -39,13 +39,29 @@ export function workIn(p, cache) {
   return { total, ranked };
 }
 
-export function settle(world, cache = {}) {
+// Whose door a project's settlers knock on: the projects its sessions reached into, most first,
+// then the rest of its district.
+export function neighbours(b, world, cache = {}, root = projectsDir()) {
+  const tally = new Map();
+  for (const log of b.p.logs || []) {
+    for (const [key, n] of Object.entries(sessionNotes(log.file, cache, root).mentions)) {
+      const other = world.buildings.find((x) => x.kind === 'project' && x !== b && x.p.path.split(/[\\/]/).join('/') === key);
+      if (other) tally.set(other, (tally.get(other) || 0) + n);
+    }
+  }
+  const out = [...tally].map(([x, n]) => ({ b: x, n })).sort((x, y) => y.n - x.n || x.b.name.localeCompare(y.b.name));
+  for (const x of world.buildings) if (x.kind === 'project' && x !== b && x.district === b.district && !tally.has(x)) out.push({ b: x, n: 0 });
+  return out;
+}
+
+export function settle(world, cache = {}, root = projectsDir()) {
   const used = new Set();
   const out = [];
   for (const b of world.buildings) {
     if (b.kind !== 'project') continue;
     const p = b.p, n = settlerCount(p.sessions);
     const work = n ? workIn(p, cache) : { total: 0, ranked: [] };
+    const friends = n ? neighbours(b, world, cache, root) : [];
     for (let i = 0; i < n; i++) {
       let k = hash('name', p.path, i) % NAMES.length;
       while (used.has(NAMES[k]) && used.size < NAMES.length) k = (k + 1) % NAMES.length;
@@ -54,7 +70,7 @@ export function settle(world, cache = {}) {
       out.push({
         id: `${p.path}#${i}`, name: NAMES[k], trait, b,
         bio: work.total ? TRAITS[trait].bio(Math.round((100 * count) / work.total), p.name) : 'Still finding their feet.',
-        arrived: p.logs?.[i * 3]?.first ?? p.first,
+        arrived: p.logs?.[i * 3]?.first ?? p.first, friends,
         x: b.door[0], y: b.door[1], path: [], act: null, nextMove: 0, pace: 3 + (hash('pace', p.path, i) % 3),
       });
     }
@@ -65,21 +81,39 @@ export function settle(world, cache = {}) {
 // You, walking to whatever you're working on.
 export const you = (world) => ({ id: 'you', name: 'You', you: true, b: world.home, x: world.home.door[0], y: world.home.door[1], path: [], act: null, nextMove: 0, pace: 2 });
 
+// A visit fills one of these stretches of the working day, about one in five of them.
+export const VISIT = 40 * 60e3;
+
+// Whose project a settler is over at right now, if anyone's. It comes from the clock, so it's the same
+// whenever you look, and a quiet project gets no visitors. Settlers of what you're working on stay put.
+export function visiting(s, { hour, current, now }) {
+  if (s.you || !s.friends?.length || now == null || current === s.b.p.path || hour < 9 || hour >= 17) return null;
+  const slot = Math.floor(now / VISIT);
+  if (rand(s.id, 'visit', slot) >= 0.2) return null;
+  const open = s.friends.filter((f) => !f.b.p.dormant && f.b.interior?.length);
+  if (!open.length) return null;
+  const weights = open.map((f) => (f.n ? 2 + Math.sqrt(f.n) : 1)); // where the work led, mostly
+  let r = rand(s.id, 'who', slot) * weights.reduce((x, y) => x + y, 0);
+  for (let i = 0; i < open.length; i++) if ((r -= weights[i]) < 0) return open[i].b;
+  return open.at(-1).b;
+}
+
 // What someone's doing at this hour. Settlers of a quiet project are away until it wakes up again.
-export function activity(s, { hour, current }) {
+export function activity(s, ctx) {
+  const { hour, current } = ctx;
   if (s.you) {
     if (current && current !== 'home') return 'work';
     return current === 'home' || (hour >= 7 && hour < 23) ? 'home' : 'sleep';
   }
   if (s.b.p.dormant) return 'away';
   if (current === s.b.p.path) return 'work';
-  if (hour >= 7 && hour < 18) return 'work';
+  if (hour >= 7 && hour < 18) return visiting(s, ctx) ? 'visit' : 'work';
   if (hour >= 18 && hour < 22) return 'social';
   return 'sleep';
 }
 
 export const ACTIVITY_WORDS = {
-  work: 'Working', social: 'At the square', sleep: 'Asleep', away: 'Away until the project wakes up', home: 'At home',
+  work: 'Working', visit: 'Visiting', social: 'At the square', sleep: 'Asleep', away: 'Away until the project wakes up', home: 'At home',
 };
 
 // Walking prefers roads.
@@ -89,8 +123,9 @@ const walkCost = (tile) => (!walkable(tile) ? Infinity : tile.t === 'road' || ti
 export function step(world, people, ctx, tick) {
   for (const s of people) {
     const act = activity(s, ctx);
-    const workAt = s.you ? (world.buildings.find((b) => b.p?.path === ctx.current) || world.home) : s.b;
-    const area = act === 'work' ? workAt.interior : act === 'social' ? world.square.walk : act === 'home' ? world.home.interior : null;
+    s.visiting = act === 'visit' ? visiting(s, ctx) : null;
+    const workAt = s.you ? (world.buildings.find((b) => b.p?.path === ctx.current) || world.home) : s.visiting ?? s.b;
+    const area = act === 'work' || act === 'visit' ? workAt.interior : act === 'social' ? world.square.walk : act === 'home' ? world.home.interior : null;
     if (act !== s.act || s.workAt !== workAt) {
       const first = s.act === null;
       s.act = act; s.workAt = workAt; s.path = []; s.nextGoal = 0;

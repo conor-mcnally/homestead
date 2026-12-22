@@ -285,8 +285,10 @@ export function panel(game, target) {
     gap();
     line(ctx.current ? `You're ${ctx.current === 'home' ? 'working from home' : `in ${ctx.current}`}.` : ctx.hour >= 23 || ctx.hour < 7 ? 'You should be asleep.' : "You're at home.", UI.text);
     line(`${plural(ctx.today, 'session')} today.`, UI.dim);
-    const awake = game.settlers.filter((s) => s.act === 'work' || s.act === 'social').length;
+    const awake = game.settlers.filter((s) => ['work', 'visit', 'social'].includes(s.act)).length;
     line(awake ? `${awake} of ${game.settlers.length} settlers are up.` : 'The settlers are asleep.', UI.dim);
+    const out = game.settlers.filter((s) => s.act === 'visit').length;
+    if (out) line(`${out} ${out === 1 ? 'is' : 'are'} out visiting.`, UI.dim);
     gap();
     line('Hover or click anything.', UI.faint);
     return L;
@@ -317,7 +319,13 @@ export function panel(game, target) {
     const folk = game.settlers.filter((x) => x.b === b);
     if (folk.length) {
       gap();
-      for (const f of folk) line(`☺ ${f.name}, ${TRAITS[f.trait].name.toLowerCase()} · ${ACTIVITY_WORDS[f.act]?.toLowerCase() ?? ''}`, TRAITS[f.trait].color);
+      for (const f of folk) line(`☺ ${f.name}, ${TRAITS[f.trait].name.toLowerCase()} · ${doing(f).toLowerCase()}`, TRAITS[f.trait].color);
+    }
+    const guests = game.settlers.filter((x) => x.act === 'visit' && x.visiting === b);
+    if (guests.length) {
+      gap();
+      line('Visiting:', UI.dim);
+      for (const g of guests) line(`☺ ${g.name}, from ${g.b.name}`, TRAITS[g.trait].color);
     }
     if (p.about) { gap(); for (const l of wrap(p.about, game.panelWidth)) line(l, UI.faint); }
     return L;
@@ -335,10 +343,15 @@ export function panel(game, target) {
     const s = target.s, tr = TRAITS[s.trait];
     head(`${s.name}`);
     line(`${tr.name} ${tr.mark} · ${s.b.name}`, tr.color);
-    line(ACTIVITY_WORDS[s.act] ?? '', UI.dim);
+    line(doing(s), UI.dim);
     if (s.arrived) line(`Arrived ${date(s.arrived)}`, UI.dim);
     gap();
     for (const l of wrap(s.bio, game.panelWidth)) line(l, UI.text);
+    const close = s.friends?.find((f) => f.n);
+    if (close) {
+      gap();
+      for (const l of wrap(`Often over at ${close.b.name}: work in ${s.b.name} reached into it ${plural(close.n, 'time')}.`, game.panelWidth)) line(l, UI.dim);
+    }
     return L;
   }
   const THINGS = {
@@ -357,6 +370,9 @@ export function panel(game, target) {
   for (const r of rest) for (const l of wrap(r, game.panelWidth)) line(l, UI.dim);
   return L;
 }
+
+// What someone's up to, in a few words.
+const doing = (s) => (s.act === 'visit' && s.visiting ? `Visiting ${s.visiting.name}` : ACTIVITY_WORDS[s.act] ?? '');
 
 export function when(at, now) {
   const d = new Date(at), today = new Date(now).setHours(0, 0, 0, 0);
