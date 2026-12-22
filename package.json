@@ -1,0 +1,10 @@
+{
+  "name": "homestead",
+  "version": "0.1.0",
+  "description": "Your projects as a little town in the terminal, with settlers, seasons and a memory.",
+  "private": true,
+  "type": "module",
+  "bin": { "homestead": "bin/homestead.js" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=20" }
+}
